@@ -2,6 +2,12 @@
 # <version> --upload) makes a draft release with the code zip, latest.json and its signature, and starts this. It checks the signature
 # against the keys the release pins, builds the three installers from the code zip with packaging/build.py, adds them to the draft, and
 # publishes it as the latest release. Nothing here holds a key: the release is signed on the owner's computer before it gets here.
+#
+# The Mac package does not hold a release back (15 Dec 2026): GitHub's Macs are few, and a job that gets none in 15 minutes is cancelled, which
+# had kept two releases from going out whose other packages were built. So the release is published with Windows and Linux. Until its own Mac
+# package is there it carries the one of the release before, so the download never breaks; a StudyHub installed from that updates itself, as
+# every StudyHub does, from the code zip and not from an installer. The Mac job adds the new one whenever it gets a machine, and where it got
+# none at all, mac-again asks once more in 20 minutes. A Mac package that fails to build is a real failure, and is not tried again.
 name: packages
 
 on:
@@ -10,6 +16,12 @@ on:
       tag:
         description: "The draft release to finish, such as v1.2.0"
         required: true
+      only:
+        description: "all, or mac for the Mac package alone, where a release went out without its own"
+        default: "all"
+      tries:
+        description: "How often the Mac package was asked for already (mac-again counts)"
+        default: "0"
 
 permissions:
   contents: write
@@ -20,6 +32,7 @@ env:
 
 jobs:
   windows:
+    if: ${{ inputs.only != 'mac' }}
     runs-on: windows-latest
     steps:
       - name: The release
@@ -49,7 +62,11 @@ jobs:
 
   macos:
     runs-on: macos-latest  # Apple silicon; GitHub retired macos-14 (Nov 2026), and build.py still builds the launcher for macOS 14
+    outputs:
+      began: ${{ steps.began.outputs.began }}  # empty where no machine ever took the job
     steps:
+      - id: began
+        run: echo "began=yes" >> "$GITHUB_OUTPUT"
       - name: The release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -64,12 +81,29 @@ jobs:
           echo "$(cut -d' ' -f1 uv.tar.gz.sha256)  uv.tar.gz" | shasum -a 256 -c -
       - name: Build StudyHub.app
         run: python3 code/packaging/build.py macos --release release --uv uv.tar.gz --repo "$GITHUB_REPOSITORY" --out out
-      - name: Add it to the draft
+      - name: Add it to the release, in place of the one before
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$TAG" out/StudyHub-macOS.zip --repo "$GITHUB_REPOSITORY" --clobber
 
+  mac-again:
+    needs: [macos]
+    if: ${{ !cancelled() && needs.macos.outputs.began != 'yes' && fromJSON(inputs.tries) < 12 }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Ask for a Mac again in 20 minutes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TRIES: ${{ inputs.tries }}
+        run: |
+          sleep 1200
+          gh workflow run packages.yml --repo "$GITHUB_REPOSITORY" -f tag="$TAG" -f only=mac -f tries="$((TRIES + 1))"
+
   linux:
+    if: ${{ inputs.only != 'mac' }}
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -95,9 +129,17 @@ jobs:
         run: gh release upload "$TAG" out/studyhub-linux-${{ matrix.machine }}.tar.gz --repo "$GITHUB_REPOSITORY" --clobber
 
   publish:
-    needs: [windows, macos, linux]
+    needs: [windows, linux]  # not macos: see above
     runs-on: ubuntu-latest
     steps:
+      - name: The Mac package of the release before, until this one's is there
+        continue-on-error: true  # the Mac job may have added its own in this moment, or there was none before
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -qx "StudyHub-macOS.zip" && exit 0
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern "StudyHub-macOS.zip" --dir before
+          gh release upload "$TAG" before/StudyHub-macOS.zip --repo "$GITHUB_REPOSITORY"
       - name: Publish it as the latest release
         env:
           GH_TOKEN: ${{ github.token }}
