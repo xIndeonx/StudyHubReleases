@@ -29,7 +29,7 @@ jobs:
         run: |
           mkdir release code
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir release --pattern "latest.json" --pattern "latest.json.sig" --pattern "studyhub-*.zip"
-          unzip -q release/studyhub-*.zip -d code
+          python -m zipfile -e release/studyhub-*.zip code  # GitHub's Windows machines have no unzip any more (15 Dec 2026)
       - name: uv for Windows
         shell: bash
         run: |
