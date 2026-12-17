@@ -1,12 +1,13 @@
 // StudyHub Pocket's offline part: the app's own files, kept so it opens without a connection. It answers from what it kept at once and
 // fetches a fresh copy behind it, so a new version shows at the next start. The student's data is never here: it lives in the page's own
 // storage (IndexedDB), and this worker only ever sees the app's files.
-const CACHE = "studyhub-pocket-1";
+const CACHE = "studyhub-pocket-2";  // a new number has every phone take all files again at once, as for the new icons of 17 Dec 2026
 const FILES = ["./", "index.html", "app.css", "app.js", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png",
   "fonts/Inter-Regular.woff2", "fonts/Inter-SemiBold.woff2"];
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  // from the server itself: the browser's own cache had handed the old icons over once more
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: "reload" })))).then(() => self.skipWaiting()));
 });
 self.addEventListener("activate", (e) => {
   e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
